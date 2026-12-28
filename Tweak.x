@@ -1,4 +1,5 @@
 #import "LSSwitcher.h"
+#import "LSThumbnail.h"
 #import "SpringBoard6.h"
 
 %hook SBUIController
@@ -46,6 +47,13 @@
 - (void)willActivate {
     %orig;
     [[LSSwitcher sharedSwitcher] fadeOut];
+}
+
+// The app is about to leave the screen. `eventsOnly` means that it stays there, such as behind an alert.
+- (void)willDeactivateForEventsOnly:(BOOL)eventsOnly {
+    if (!eventsOnly && self == [(SpringBoard *)[UIApplication sharedApplication] _accessibilityFrontMostApplication])
+        LSSaveSnapshot(self);
+    %orig;
 }
 
 %end
@@ -108,6 +116,7 @@
     if ([words[0] isEqual:@"double"]) [controller _toggleSwitcher];
     if ([words[0] isEqual:@"home"]) [controller clickedMenuButton];
     if ([words[0] isEqual:@"open"]) [[LSSwitcher sharedSwitcher] openPage:number];
+    if ([words[0] isEqual:@"quit"]) [[LSSwitcher sharedSwitcher] quitPage:number];
     if ([words[0] isEqual:@"scroll"]) [[LSSwitcher sharedSwitcher] scrollToPage:number];
 }
 @end

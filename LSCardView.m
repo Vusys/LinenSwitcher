@@ -55,6 +55,15 @@ static UIImage *shadowImage(void) {
     [_picture addSubview:screen];
 }
 
+- (void)setHomePicture:(UIImage *)picture {
+    CGSize size = picture.size, card = self.bounds.size;
+    CGFloat scale = MIN(card.width / size.width, card.height / (size.height - LSStatusBarHeight));
+    UIImageView *view = [[UIImageView alloc] initWithImage:picture];
+    view.frame = CGRectMake((card.width - size.width * scale) / 2, -LSStatusBarHeight * scale,
+                            size.width * scale, size.height * scale);
+    [_picture addSubview:view];
+}
+
 @end
 
 @implementation LSIconView

@@ -3,6 +3,7 @@
 #import "LSThumbnail.h"
 #import "SpringBoard6.h"
 #import <QuartzCore/QuartzCore.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 
 static const CGFloat kCardScale = 0.56; // card width as a fraction of the screen's
@@ -14,6 +15,8 @@ static const NSInteger kIconsEachSide = 4;
 static const NSTimeInterval kZoomDuration = 0.35;
 static const NSTimeInterval kFadeDuration = 0.15;
 static const NSTimeInterval kLaunchTimeout = 3;
+static const CGFloat kQuitDistance = 0.4; // how much of its height a card must be dragged up to quit the app
+static const CGFloat kQuitVelocity = 500; // or how fast it must be flicked
 
 // The scroll view is one card wide, so that its offset counts cards. This finds the cards on either side of it.
 @interface LSContentView : UIView
@@ -41,9 +44,13 @@ static const NSTimeInterval kLaunchTimeout = 3;
     LSContentView *_content;
     UIScrollView *_scroller;
     UIView *_iconRow;
-    NSArray *_apps;
+    NSMutableArray *_apps; // a page each. The first is the Home screen, as NSNull.
     SBApplication *_frontApp;
     UIView *_liveView; // the front app as it was when the switcher opened
+    UIImage *_homePicture; // kept between uses, as it is slow to make
+    UIPanGestureRecognizer *_swipe;
+    LSCardView *_swipedCard;
+    SBApplication *_appToQuit; // the app in front, which has to leave the screen first
     CGSize _size;      // the screen, the way the front app faces
     CGFloat _angle;
     NSInteger _page;
@@ -74,9 +81,9 @@ static const NSTimeInterval kLaunchTimeout = 3;
     return icon && [model isIconVisible:icon] ? icon : nil;
 }
 
-// The front app first, then SpringBoard's own recents.
-- (NSArray *)recentApps {
-    NSMutableArray *apps = [NSMutableArray array];
+// The Home screen, the front app, then SpringBoard's own recents.
+- (NSMutableArray *)pages {
+    NSMutableArray *apps = [NSMutableArray arrayWithObject:[NSNull null]];
     if (_frontApp && [self iconForApp:_frontApp]) [apps addObject:_frontApp];
 
     SBApplicationController *controller = [objc_getClass("SBApplicationController") sharedInstance];
@@ -87,31 +94,38 @@ static const NSTimeInterval kLaunchTimeout = 3;
     return apps;
 }
 
+// Nil for the Home screen.
+- (SBApplication *)appAtPage:(NSInteger)page {
+    id app = _apps[page];
+    return app == [NSNull null] ? nil : app;
+}
+
+// Where the user came from.
+- (NSInteger)frontPage {
+    return _frontApp ? [_apps indexOfObject:_frontApp] : 0;
+}
+
 #pragma mark - Showing and closing
 
 - (void)show {
     if (_window) return;
     _frontApp = [(SpringBoard *)[UIApplication sharedApplication] _accessibilityFrontMostApplication];
-    _apps = [self recentApps];
+    _apps = [self pages];
     if (![_apps containsObject:_frontApp]) _frontApp = nil;
     if (_frontApp) {
         _liveView = [objc_getClass("SBUIController") _zoomViewWithIOSurfaceSnapshotOfApp:_frontApp includeStatusBar:NO
                                                                            includeBanner:NO];
     }
+    if (!_frontApp || !_homePicture) [self updateHomePicture];
 
     // Above the status bar, whose colour is the front app's. The switcher has its own.
     _window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
     _window.windowLevel = UIWindowLevelStatusBar + 1;
-    [self buildContentAtPage:0];
+    [self buildContentAtPage:[self frontPage]];
     _window.hidden = NO;
 
-    // Over an app, the first frame already matches what was on screen. Fading as well would show the app twice.
-    if (!_frontApp) {
-        _window.alpha = 0;
-        [UIView animateWithDuration:kFadeDuration animations:^{ _window.alpha = 1; }];
-    }
-
-    _scroller.transform = _frontApp ? [self zoomForPage:0] : CGAffineTransformMakeTranslation(_size.width * 0.7, 0);
+    // The first frame matches what was already on screen.
+    _scroller.transform = [self zoomForPage:_page];
     [self setIconRowHidden:YES];
     _moving = YES;
     UIWindow *window = _window;
@@ -140,13 +154,12 @@ static const NSTimeInterval kLaunchTimeout = 3;
 
 - (void)close {
     if (!_window || _closing) return;
-    if (_frontApp) [self openPage:[_apps indexOfObject:_frontApp]];
-    else [self fadeOut];
+    [self openPage:[self frontPage]];
 }
 
 - (void)openPage:(NSInteger)page {
     if (!_window || _closing || page < 0 || page >= (NSInteger)_apps.count) return;
-    SBApplication *app = _apps[page];
+    SBApplication *app = [self appAtPage:page];
     SBIcon *icon = [self iconForApp:app];
 
     _closing = YES;
@@ -169,8 +182,14 @@ static const NSTimeInterval kLaunchTimeout = 3;
     }];
     if (!_waitingForApp) return;
 
-    // The app opens underneath, with no animation of its own. Doing it on the next turn lets the zoom start first.
+    // It opens underneath, where any animation of its own can't be seen. Doing it on the next turn lets the zoom
+    // start first.
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!app) {
+            SBUIController *controller = [objc_getClass("SBUIController") sharedInstance];
+            if (![controller _handleButtonEventToSuspendDisplays:YES displayWasSuspendedOut:NULL]) [self appIsReady];
+            return;
+        }
         [app setActivationSetting:SBActivationSettingNoAnimate flag:YES];
         [icon launchFromViewSwitcher];
     });
@@ -179,7 +198,35 @@ static const NSTimeInterval kLaunchTimeout = 3;
     });
 }
 
+- (void)updateHomePicture {
+    CGRect bounds = [UIScreen mainScreen].bounds;
+    UIImage *icons = [[objc_getClass("SBIconController") sharedInstance]
+        homeScreenSnapshotInOrientation:UIInterfaceOrientationPortrait];
+    UIView *wallpaper = [[objc_getClass("SBWallpaperView") alloc] initWithOrientation:UIInterfaceOrientationPortrait variant:1];
+    wallpaper.frame = bounds;
+
+    UIGraphicsBeginImageContextWithOptions(bounds.size, YES, 0);
+    [wallpaper.layer renderInContext:UIGraphicsGetCurrentContext()];
+    [icons drawInRect:bounds];
+    _homePicture = UIGraphicsGetImageFromCurrentImageContext();
+    UIGraphicsEndImageContext();
+}
+
+// With an app in front, nobody can see SpringBoard pause to draw this.
+- (void)updateHomePictureIfHidden {
+    if (!_window && [(SpringBoard *)[UIApplication sharedApplication] _accessibilityFrontMostApplication])
+        [self updateHomePicture];
+}
+
 - (void)appIsReady {
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateHomePictureIfHidden) object:nil];
+    [self performSelector:@selector(updateHomePictureIfHidden) withObject:nil afterDelay:1];
+    if (_appToQuit) {
+        SBApplication *app = _appToQuit;
+        _appToQuit = nil;
+        if (app != [(SpringBoard *)[UIApplication sharedApplication] _accessibilityFrontMostApplication]) [self quitApp:app];
+        return;
+    }
     if (!_waitingForApp) return;
     _waitingForApp = NO;
     [self finishIfReady];
@@ -222,6 +269,8 @@ static const NSTimeInterval kLaunchTimeout = 3;
     _apps = nil;
     _frontApp = nil;
     _liveView = nil;
+    _swipe = nil;
+    _swipedCard = nil;
     _closing = NO;
     _waitingForZoom = NO;
     _waitingForApp = NO;
@@ -298,7 +347,7 @@ static const NSTimeInterval kLaunchTimeout = 3;
     CGFloat iconTop = roundf(top + cardHeight + kRowGap);
 
     _iconRow = [[UIView alloc] initWithFrame:CGRectMake(roundf((_size.width - kIconPitch) / 2), iconTop,
-                                                        kIconPitch * MAX(_apps.count, 1), LSIconRowHeight)];
+                                                        kIconPitch * _apps.count, LSIconRowHeight)];
     [_content addSubview:_iconRow];
 
     _scroller = [[UIScrollView alloc] initWithFrame:CGRectMake((_size.width - pageWidth) / 2, top, pageWidth, cardHeight)];
@@ -312,6 +361,13 @@ static const NSTimeInterval kLaunchTimeout = 3;
     _content.scrollView = _scroller;
     [_content addGestureRecognizer:_scroller.panGestureRecognizer]; // swipe anywhere
 
+    _swipedCard = nil;
+    _swipe = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(cardSwiped:)];
+    _swipe.maximumNumberOfTouches = 1;
+    _swipe.delegate = self;
+    [_content addGestureRecognizer:_swipe];
+    [_scroller.panGestureRecognizer requireGestureRecognizerToFail:_swipe];
+
     // Last, so that a card zooming up goes behind it.
     UIStatusBar *statusBar = [[objc_getClass("UIStatusBar") alloc]
         initWithFrame:CGRectMake(0, 0, _size.width, LSStatusBarHeight)];
@@ -319,16 +375,6 @@ static const NSTimeInterval kLaunchTimeout = 3;
     [statusBar requestStyle:UIStatusBarStyleBlackOpaque];
     statusBar.userInteractionEnabled = NO;
     [_content addSubview:statusBar];
-
-    if (!_apps.count) {
-        UILabel *label = [[UILabel alloc] initWithFrame:bounds];
-        label.text = @"No Recent Apps";
-        label.textAlignment = NSTextAlignmentCenter;
-        label.font = [UIFont boldSystemFontOfSize:20];
-        label.textColor = [UIColor lightGrayColor];
-        label.backgroundColor = [UIColor clearColor];
-        [_content addSubview:label];
-    }
 
     _cards = [NSMutableDictionary dictionary];
     _icons = [NSMutableDictionary dictionary];
@@ -388,12 +434,21 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
     if (!_closing) [self loadPages];
 }
 
+- (CGRect)cardFrameForPage:(NSInteger)page {
+    CGSize size = _scroller.bounds.size;
+    return CGRectMake(page * size.width + kCardGap / 2, 0, size.width - kCardGap, size.height);
+}
+
+- (CGRect)iconFrameForPage:(NSInteger)page {
+    return CGRectMake(page * kIconPitch, 0, kIconPitch, LSIconRowHeight);
+}
+
 - (void)loadPage:(NSInteger)page card:(BOOL)wantsCard {
     if (page < 0 || page >= (NSInteger)_apps.count) return;
-    SBApplication *app = _apps[page];
+    SBApplication *app = [self appAtPage:page];
 
-    if (!_icons[@(page)]) {
-        LSIconView *icon = [[LSIconView alloc] initWithFrame:CGRectMake(page * kIconPitch, 0, kIconPitch, LSIconRowHeight)
+    if (app && !_icons[@(page)]) {
+        LSIconView *icon = [[LSIconView alloc] initWithFrame:[self iconFrameForPage:page]
                                                         icon:[[self iconForApp:app] getIconImage:2] name:[app displayName]];
         icon.tag = page;
         [icon addTarget:self action:@selector(pageTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -402,14 +457,18 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
     }
 
     if (!wantsCard || _cards[@(page)]) return;
-    CGSize pageSize = _scroller.bounds.size;
-    LSCardView *card = [[LSCardView alloc] initWithFrame:CGRectMake(page * pageSize.width + kCardGap / 2, 0,
-                                                                    pageSize.width - kCardGap, pageSize.height)];
+    LSCardView *card = [[LSCardView alloc] initWithFrame:[self cardFrameForPage:page]];
     card.tag = page;
+    card.isAccessibilityElement = YES;
+    card.accessibilityLabel = app ? [app displayName] : @"Home";
     [card addTarget:self action:@selector(pageTapped:) forControlEvents:UIControlEventTouchUpInside];
     [_scroller addSubview:card];
     _cards[@(page)] = card;
 
+    if (!app) {
+        if (_homePicture) [card setHomePicture:_homePicture];
+        return;
+    }
     if (app == _frontApp && _liveView) {
         [card setLiveView:_liveView screenSize:_size portraitSize:_window.bounds.size angle:-_angle];
         return;
@@ -418,8 +477,10 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
     LSLoadThumbnail(app, CGSizeMake(_size.width, _size.height - LSStatusBarHeight),
                     ^BOOL { return weakCard.superview != nil; },
                     ^(UIImage *image) {
-        if (!image || !weakCard || _cards[@(page)] != weakCard) return;
-        _pictures[@(page)] = image;
+        // The card may have moved to another page since, if an app was quit.
+        NSNumber *key = @(weakCard.tag);
+        if (!image || !weakCard || _cards[key] != weakCard) return;
+        _pictures[key] = image;
         [self showPictures];
     });
 }
@@ -474,9 +535,151 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
     [_scroller setContentOffset:CGPointMake(page * _scroller.bounds.size.width, 0) animated:YES];
 }
 
-#pragma mark - Taps
+#pragma mark - Quitting apps
+
+// Follows the card up. Other directions, and the Home screen's card, give a little and spring back.
+- (void)cardSwiped:(UIPanGestureRecognizer *)swipe {
+    LSCardView *card = _swipedCard;
+    if (!card) return;
+    CGFloat distance = [swipe translationInView:_content].y;
+    BOOL canQuit = [self appAtPage:card.tag] != nil;
+
+    if (swipe.state == UIGestureRecognizerStateBegan || swipe.state == UIGestureRecognizerStateChanged) {
+        card.transform = CGAffineTransformMakeTranslation(0, distance < 0 && canQuit ? distance : distance / 5);
+        return;
+    }
+    _swipedCard = nil;
+    CGFloat velocity = [swipe velocityInView:_content].y;
+    BOOL farEnough = distance < -kQuitDistance * card.bounds.size.height && velocity < kQuitVelocity;
+    if (swipe.state == UIGestureRecognizerStateEnded && canQuit && distance < 0 && (farEnough || velocity < -kQuitVelocity)) {
+        [self quitPage:card.tag];
+        return;
+    }
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        card.transform = CGAffineTransformIdentity;
+    } completion:NULL];
+}
+
+- (void)quitPage:(NSInteger)page {
+    if (!_window || _closing || page < 0 || page >= (NSInteger)_apps.count) return;
+    SBApplication *app = [self appAtPage:page];
+    LSCardView *card = _cards[@(page)];
+    if (!app || !card) return;
+
+    UIView *content = _content;
+    content.userInteractionEnabled = NO;
+    [_scroller setContentOffset:_scroller.contentOffset animated:NO];
+    [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        card.transform = CGAffineTransformMakeTranslation(0, -CGRectGetMaxY(_scroller.frame) - 20);
+        [_icons[@(page)] setAlpha:0];
+    } completion:^(BOOL finished) {
+        // Quitting takes a moment, so it waits until nothing is moving.
+        if (content != _content || _closing) {
+            [self quitApp:app];
+            return;
+        }
+        [self removePage:page completion:^{ [self quitApp:app]; }];
+    }];
+}
+
+static void closeGap(NSMutableDictionary *items, NSInteger page) {
+    [items removeObjectForKey:@(page)];
+    for (NSNumber *key in [[items allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        if ([key integerValue] < page) continue;
+        items[@([key integerValue] - 1)] = items[key];
+        [items removeObjectForKey:key];
+    }
+}
+
+// Slides the other cards together.
+- (void)removePage:(NSInteger)page completion:(void (^)(void))completion {
+    if ([self appAtPage:page] == _frontApp) {
+        _frontApp = nil;
+        _liveView = nil;
+    }
+    [_cards[@(page)] removeFromSuperview];
+    [_icons[@(page)] removeFromSuperview];
+    [_apps removeObjectAtIndex:page];
+    closeGap(_cards, page);
+    closeGap(_icons, page);
+    closeGap(_pictures, page);
+    if (page < _page || _page == (NSInteger)_apps.count) _page--;
+
+    UIView *content = _content;
+    _scroller.delegate = nil;
+    [UIView animateWithDuration:0.25 animations:^{
+        for (NSNumber *key in _cards) {
+            [_cards[key] setTag:[key integerValue]];
+            [_cards[key] setFrame:[self cardFrameForPage:[key integerValue]]];
+        }
+        for (NSNumber *key in _icons) {
+            [_icons[key] setTag:[key integerValue]];
+            [_icons[key] setFrame:[self iconFrameForPage:[key integerValue]]];
+        }
+        _scroller.contentOffset = CGPointMake(_page * _scroller.bounds.size.width, 0);
+        [self moveIconRow];
+    } completion:^(BOOL finished) {
+        if (content == _content) {
+            _scroller.contentSize = CGSizeMake(_scroller.bounds.size.width * _apps.count, _scroller.bounds.size.height);
+            _scroller.delegate = self;
+            content.userInteractionEnabled = YES;
+            [self stoppedMoving];
+        }
+        completion();
+    }];
+}
+
+// What the stock switcher's quit button does.
+- (void)quitApp:(SBApplication *)app {
+    // Killing the app in front leaves a black screen, so go to the Home screen first, behind the switcher.
+    // -appIsReady comes back here once that is done.
+    if (app == [(SpringBoard *)[UIApplication sharedApplication] _accessibilityFrontMostApplication]) {
+        _appToQuit = app;
+        SBUIController *controller = [objc_getClass("SBUIController") sharedInstance];
+        if (![controller _handleButtonEventToSuspendDisplays:YES displayWasSuspendedOut:NULL]) _appToQuit = nil;
+        return;
+    }
+    LSDeleteSnapshot(app);
+    [[objc_getClass("SBAppSwitcherController") sharedInstance] _removeApplicationFromRecents:app];
+    if (![app isRunning]) return;
+
+    // Web clips share a process, so it stays while another one is in use.
+    if ([app isWebApplication]) {
+        for (SBApplication *other in [[objc_getClass("SBApplicationController") sharedInstance] webApplications]) {
+            if (other != app && [other hasBeenFrontmost]) {
+                [app setHasBeenFrontmost:NO];
+                return;
+            }
+        }
+    }
+    [app setDeactivationSetting:0x2 flag:NO];
+    [app setDeactivationSetting:0x13 flag:YES];
+    [app setHasBeenFrontmost:NO];
+
+    void (*terminate)(NSString *, int, BOOL, NSString *) =
+        dlsym(RTLD_DEFAULT, "BKSTerminateApplicationForReasonAndReportWithDescription");
+    NSString *identifier = [app bundleIdentifier];
+    if (!terminate || !identifier) return;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        terminate(identifier, 1, NO, @"killed from app switcher"); // 1 = the user asked
+    });
+}
+
+#pragma mark - Gestures
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
+    if (recognizer != _swipe) return YES;
+    CGPoint velocity = [_swipe velocityInView:_content];
+    return _swipedCard && !_scroller.dragging && !_scroller.decelerating && fabsf(velocity.y) > fabsf(velocity.x);
+}
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    if (recognizer == _swipe) {
+        BOOL swiping = _swipe.state == UIGestureRecognizerStateBegan || _swipe.state == UIGestureRecognizerStateChanged;
+        if (swiping || ![touch.view isKindOfClass:[LSCardView class]]) return NO;
+        _swipedCard = (LSCardView *)touch.view;
+        return YES;
+    }
     return ![touch.view isKindOfClass:[UIControl class]];
 }
 

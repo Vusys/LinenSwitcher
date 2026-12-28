@@ -11,9 +11,10 @@
 // Out of the way of something else. Does nothing if the switcher is already closing.
 - (void)fadeOut;
 - (void)removeNow;
-// The app being opened is on screen.
+// What was being opened is on screen, whether or not the switcher opened it.
 - (void)appIsReady;
 - (void)orientationChanged;
 - (void)openPage:(NSInteger)page;
 - (void)scrollToPage:(NSInteger)page;
+- (void)quitPage:(NSInteger)page;
 @end

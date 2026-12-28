@@ -1,6 +1,71 @@
 #import "LSThumbnail.h"
 #import "SpringBoard6.h"
 #import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/runtime.h>
+
+CGImageRef UICreateCGImageFromIOSurface(CFTypeRef surface);
+
+// One at a time, so that loading a snapshot waits for it to be saved.
+static dispatch_queue_t snapshotQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.vusys.linenswitcher.thumbnails", NULL);
+        // These devices have one or two cores, and scrolling needs them more.
+        dispatch_set_target_queue(queue, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0));
+    });
+    return queue;
+}
+
+static NSString *ownSnapshot(SBApplication *app) {
+    NSString *caches = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) objectAtIndex:0];
+    NSString *folder = [caches stringByAppendingPathComponent:@"com.vusys.linenswitcher"];
+    return [[folder stringByAppendingPathComponent:[app displayIdentifier]] stringByAppendingPathExtension:@"jpg"];
+}
+
+void LSSaveSnapshot(SBApplication *app) {
+    UIView *view = [objc_getClass("SBUIController") _zoomViewWithIOSurfaceSnapshotOfApp:app includeStatusBar:NO
+                                                                          includeBanner:NO];
+    // Its first layer holds the picture, and the others round the corners.
+    CGImageRef image = NULL;
+    for (CALayer *layer in view.layer.sublayers) {
+        CFTypeRef contents = (__bridge CFTypeRef)layer.contents;
+        if (!contents) continue;
+        image = CFGetTypeID(contents) == CGImageGetTypeID() ? CGImageRetain((CGImageRef)contents)
+                                                            : UICreateCGImageFromIOSurface(contents);
+        break;
+    }
+    if (!image) return;
+
+    // It is as laid out on the portrait screen, so turn a landscape app upright.
+    UIImageOrientation turn = UIImageOrientationUp;
+    switch ([(SpringBoard *)[UIApplication sharedApplication] activeInterfaceOrientation]) {
+        case UIInterfaceOrientationLandscapeLeft:      turn = UIImageOrientationRight; break;
+        case UIInterfaceOrientationLandscapeRight:     turn = UIImageOrientationLeft; break;
+        case UIInterfaceOrientationPortraitUpsideDown: turn = UIImageOrientationDown; break;
+        default: break;
+    }
+    NSString *path = ownSnapshot(app);
+    dispatch_async(snapshotQueue(), ^{
+        @autoreleasepool {
+            UIImage *turned = [UIImage imageWithCGImage:image scale:1 orientation:turn];
+            UIGraphicsBeginImageContextWithOptions(turned.size, YES, 1);
+            [turned drawAtPoint:CGPointZero];
+            NSData *data = UIImageJPEGRepresentation(UIGraphicsGetImageFromCurrentImageContext(), 0.85);
+            UIGraphicsEndImageContext();
+            CGImageRelease(image);
+            [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+                                      withIntermediateDirectories:YES attributes:nil error:NULL];
+            [data writeToFile:path options:NSDataWritingAtomic error:NULL];
+        }
+    });
+}
+
+void LSDeleteSnapshot(SBApplication *app) {
+    NSString *path = ownSnapshot(app);
+    dispatch_async(snapshotQueue(), ^{ [[NSFileManager defaultManager] removeItemAtPath:path error:NULL]; });
+}
 
 // iOS saves one per orientation when an app leaves the screen. The newest is what it last looked like.
 static NSString *newestSnapshot(NSString *folder) {
@@ -52,25 +117,18 @@ static NSString *launchImage(SBApplication *app, CGFloat scale) {
 }
 
 void LSLoadThumbnail(SBApplication *app, CGSize size, BOOL (^stillWanted)(void), void (^completion)(UIImage *)) {
-    static dispatch_queue_t queue; // one at a time
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        queue = dispatch_queue_create("com.vusys.linenswitcher.thumbnails", NULL);
-        // These devices have one or two cores, and scrolling needs them more.
-        dispatch_set_target_queue(queue, dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0));
-    });
-
     // Full size on iPhone, so that a card stays sharp as it zooms up. That is too much memory on a Retina iPad.
     CGFloat screenScale = [UIScreen mainScreen].scale;
     CGFloat scale = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad ? 1 : screenScale;
 
     NSString *folder = [app appSnapshotPath];
-    dispatch_async(queue, ^{
+    NSString *own = ownSnapshot(app);
+    dispatch_async(snapshotQueue(), ^{
         __block BOOL wanted;
         dispatch_sync(dispatch_get_main_queue(), ^{ wanted = stillWanted(); });
         if (!wanted) return;
         @autoreleasepool {
-            UIImage *image = imageOfFile(newestSnapshot(folder), size, scale);
+            UIImage *image = imageOfFile(own, size, scale) ?: imageOfFile(newestSnapshot(folder), size, scale);
             if (!image) {
                 // Finding a launch image reads the app's bundle, which is slow enough to notice while scrolling.
                 __block NSString *path;

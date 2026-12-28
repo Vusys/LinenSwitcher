@@ -3,12 +3,18 @@
 
 @interface SBApplication : NSObject
 - (NSString *)displayIdentifier;
+- (NSString *)bundleIdentifier; // differs from the display identifier for web clips, which share one process
 - (NSString *)displayName;
 - (NSString *)appSnapshotPath; // the folder of saved snapshots
 - (NSString *)_defaultPNGPathForLaunchingOrientation:(UIInterfaceOrientation)orientation scale:(float)scale
                                     imageOrientation:(UIInterfaceOrientation *)imageOrientation
                                       resultingScale:(float *)resultingScale;
 - (void)setActivationSetting:(unsigned)setting flag:(BOOL)flag;
+- (void)setDeactivationSetting:(unsigned)setting flag:(BOOL)flag;
+- (BOOL)isRunning;
+- (BOOL)isWebApplication;
+- (BOOL)hasBeenFrontmost;
+- (void)setHasBeenFrontmost:(BOOL)frontmost;
 @end
 
 // Open the app with no transition. SBAppToAppWorkspaceTransaction's _setupAnimationFrom:to: looks for it.
@@ -17,6 +23,7 @@ enum { SBActivationSettingNoAnimate = 0x1b };
 @interface SBApplicationController : NSObject
 + (instancetype)sharedInstance;
 - (SBApplication *)applicationWithDisplayIdentifier:(NSString *)identifier;
+- (NSArray *)webApplications;
 @end
 
 @interface SBIcon : NSObject
@@ -32,6 +39,17 @@ enum { SBActivationSettingNoAnimate = 0x1b };
 @interface SBIconController : NSObject
 + (instancetype)sharedInstance;
 - (SBIconModel *)model;
+// The whole screen but for the wallpaper, drawn afresh. It takes about 80 ms on an iPod touch 4G.
+- (UIImage *)homeScreenSnapshotInOrientation:(UIInterfaceOrientation)orientation;
+@end
+
+@interface SBWallpaperView : UIView
+- (id)initWithOrientation:(UIInterfaceOrientation)orientation variant:(int)variant; // 1 = Home screen
+@end
+
+@interface SBAppSwitcherController : NSObject
++ (instancetype)sharedInstance;
+- (void)_removeApplicationFromRecents:(SBApplication *)app;
 @end
 
 @interface SBAppSwitcherModel : NSObject
@@ -44,6 +62,8 @@ enum { SBActivationSettingNoAnimate = 0x1b };
 - (BOOL)_canActivateShowcaseIgnoringTouches:(BOOL)ignoringTouches;
 - (void)_toggleSwitcher;
 - (BOOL)clickedMenuButton;
+// The part of a Home press that leaves the front app. Returns NO if there was nothing to leave.
+- (BOOL)_handleButtonEventToSuspendDisplays:(BOOL)suspend displayWasSuspendedOut:(BOOL *)suspended;
 // A picture of the app as it is now, or nil. Its frame is where the app is on the portrait screen.
 + (UIView *)_zoomViewWithIOSurfaceSnapshotOfApp:(SBApplication *)app includeStatusBar:(BOOL)statusBar includeBanner:(BOOL)banner;
 @end
