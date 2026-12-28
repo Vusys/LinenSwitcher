@@ -1,5 +1,7 @@
 # Linen Switcher
 
+<img src="screenshot.png" width="320" alt="Cards for the Home screen, Clock and Stocks on grey linen, with app icons underneath">
+
 A full-screen app switcher for jailbroken iOS 6. It works like the iOS 7 switcher, but looks like iOS 6: app cards on
 Notification Center's linen, with a row of icons underneath.
 
@@ -8,6 +10,16 @@ card up to quit the app. Tap the linen or press Home to go back.
 
 It saves a picture of each app as you leave it, in `/var/mobile/Library/Caches/com.vusys.linenswitcher`, because iOS
 doesn't keep one for every app. Quitting an app from the switcher deletes its picture.
+
+## Install
+
+Download the `.deb` from [Releases](https://github.com/Vusys/LinenSwitcher/releases), copy it to the device, then run
+this there as root:
+
+    dpkg -i com.vusys.linenswitcher_*.deb
+    killall SpringBoard
+
+It needs iOS 6, MobileSubstrate and PreferenceLoader.
 
 ## Build
 
@@ -24,5 +36,10 @@ the device can use them, including to unlock the screen.
 
 ## Status
 
-Developed on an emulated iPod touch 4G with iOS 6.1.6. Not yet tested on real hardware, or in landscape with a real
-rotation. The gestures have had little testing. The package allows iOS 6.0 to 6.x, but the private API was only checked against SpringBoard from 6.1.3.
+Developed on an emulated iPod touch 4G with iOS 6.1.6, and installed on an iPhone 4S with iOS 6.0. The private API it
+uses was checked against SpringBoard from 6.0 and 6.1.3. Swipe gestures have had little testing, and landscape hasn't
+been tested with a real rotation.
+
+## Licence
+
+[MIT](LICENSE)
