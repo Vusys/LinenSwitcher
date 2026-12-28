@@ -1,5 +1,8 @@
 #import <UIKit/UIKit.h>
 
+// The page of icons to draw while SpringBoard makes a picture of the Home screen, and 0 the rest of the time.
+extern NSInteger LSHomePageToDraw;
+
 @interface LSSwitcher : NSObject
 + (LSSwitcher *)sharedSwitcher;
 // On screen, including while it zooms away.

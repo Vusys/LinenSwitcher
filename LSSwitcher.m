@@ -18,6 +18,8 @@ static const NSTimeInterval kLaunchTimeout = 3;
 static const CGFloat kQuitDistance = 0.4; // how much of its height a card must be dragged up to quit the app
 static const CGFloat kQuitVelocity = 500; // or how fast it must be flicked
 
+NSInteger LSHomePageToDraw;
+
 // The scroll view is one card wide, so that its offset counts cards. This finds the cards on either side of it.
 @interface LSContentView : UIView
 @property (nonatomic, weak) UIScrollView *scrollView;
@@ -48,6 +50,7 @@ static const CGFloat kQuitVelocity = 500; // or how fast it must be flicked
     SBApplication *_frontApp;
     UIView *_liveView; // the front app as it was when the switcher opened
     UIImage *_homePicture; // kept between uses, as it is slow to make
+    NSInteger _homePicturePage;
     UIPanGestureRecognizer *_swipe;
     LSCardView *_swipedCard;
     SBApplication *_appToQuit; // the app in front, which has to leave the screen first
@@ -116,7 +119,7 @@ static const CGFloat kQuitVelocity = 500; // or how fast it must be flicked
         _liveView = [objc_getClass("SBUIController") _zoomViewWithIOSurfaceSnapshotOfApp:_frontApp includeStatusBar:NO
                                                                            includeBanner:NO];
     }
-    if (!_frontApp || !_homePicture) [self updateHomePicture];
+    if (!_frontApp || !_homePicture || _homePicturePage != [self homePage]) [self updateHomePicture];
 
     // Above the status bar, whose colour is the front app's. The switcher has its own.
     _window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
@@ -198,10 +201,17 @@ static const CGFloat kQuitVelocity = 500; // or how fast it must be flicked
     });
 }
 
+- (NSInteger)homePage {
+    return MAX(0, [(SBIconController *)[objc_getClass("SBIconController") sharedInstance] currentIconListIndex]);
+}
+
 - (void)updateHomePicture {
     CGRect bounds = [UIScreen mainScreen].bounds;
+    _homePicturePage = [self homePage];
+    LSHomePageToDraw = _homePicturePage;
     UIImage *icons = [[objc_getClass("SBIconController") sharedInstance]
         homeScreenSnapshotInOrientation:UIInterfaceOrientationPortrait];
+    LSHomePageToDraw = 0;
     UIView *wallpaper = [[objc_getClass("SBWallpaperView") alloc] initWithOrientation:UIInterfaceOrientationPortrait variant:1];
     wallpaper.frame = bounds;
 

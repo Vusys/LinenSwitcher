@@ -58,6 +58,27 @@
 
 %end
 
+// SpringBoard's picture of the Home screen is always of the first page, so put the page we want there.
+%hook SBFolder
+
+- (NSArray *)lists {
+    NSArray *lists = %orig;
+    if (LSHomePageToDraw <= 0 || LSHomePageToDraw >= (NSInteger)lists.count) return lists;
+    NSMutableArray *moved = [lists mutableCopy];
+    [moved exchangeObjectAtIndex:0 withObjectAtIndex:LSHomePageToDraw];
+    return moved;
+}
+
+%end
+
+%hook SBIconListPageControl
+
+- (void)setCurrentPage:(NSInteger)page {
+    %orig(page + LSHomePageToDraw);
+}
+
+%end
+
 %hook SBToAppWorkspaceTransaction
 
 - (void)_transactionComplete {
@@ -86,6 +107,10 @@
 @end
 
 
+@interface SBIconController (LSDebug)
+- (void)scrollToIconListAtIndex:(int)index animate:(BOOL)animate;
+@end
+
 @interface SpringBoard (LSDebug)
 - (void)resetIdleTimerAndUndim;
 @end
@@ -112,6 +137,7 @@
         SBIconModel *model = [(SBIconController *)[%c(SBIconController) sharedInstance] model];
         [[model applicationIconForDisplayIdentifier:words[1]] launchFromViewSwitcher];
     }
+    if ([words[0] isEqual:@"page"]) [[%c(SBIconController) sharedInstance] scrollToIconListAtIndex:number animate:NO];
     if ([words[0] isEqual:@"lock"]) [[%c(SBAwayController) sharedAwayController] lock];
     if ([words[0] isEqual:@"double"]) [controller _toggleSwitcher];
     if ([words[0] isEqual:@"home"]) [controller clickedMenuButton];

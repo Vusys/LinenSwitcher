@@ -39,7 +39,8 @@ enum { SBActivationSettingNoAnimate = 0x1b };
 @interface SBIconController : NSObject
 + (instancetype)sharedInstance;
 - (SBIconModel *)model;
-// The whole screen but for the wallpaper, drawn afresh. It takes about 80 ms on an iPod touch 4G.
+- (int)currentIconListIndex; // the page of icons, from 0
+// The first page of icons with everything but the wallpaper, drawn afresh. It takes about 80 ms on an iPod touch 4G.
 - (UIImage *)homeScreenSnapshotInOrientation:(UIInterfaceOrientation)orientation;
 @end
 
