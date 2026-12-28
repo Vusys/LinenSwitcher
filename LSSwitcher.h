@@ -1,0 +1,19 @@
+#import <UIKit/UIKit.h>
+
+@interface LSSwitcher : NSObject
++ (LSSwitcher *)sharedSwitcher;
+// On screen, including while it zooms away.
+@property (nonatomic, readonly, getter=isShowing) BOOL showing;
+@property (nonatomic, readonly, getter=isClosing) BOOL closing;
+- (void)show;
+// Back to where the user was.
+- (void)close;
+// Out of the way of something else. Does nothing if the switcher is already closing.
+- (void)fadeOut;
+- (void)removeNow;
+// The app being opened is on screen.
+- (void)appIsReady;
+- (void)orientationChanged;
+- (void)openPage:(NSInteger)page;
+- (void)scrollToPage:(NSInteger)page;
+@end
