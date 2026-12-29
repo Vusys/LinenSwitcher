@@ -12,6 +12,7 @@
 
 - (BOOL)activateSwitcher {
     if ([LSSwitcher sharedSwitcher].showing) return YES;
+    if (!LSEnabled()) return %orig;
     if (![self _canActivateShowcaseIgnoringTouches:NO]) return NO;
     [[LSSwitcher sharedSwitcher] show];
     return YES;
@@ -51,7 +52,8 @@
 
 // The app is about to leave the screen. `eventsOnly` means that it stays there, such as behind an alert.
 - (void)willDeactivateForEventsOnly:(BOOL)eventsOnly {
-    if (!eventsOnly && self == [(SpringBoard *)[UIApplication sharedApplication] _accessibilityFrontMostApplication])
+    if (!eventsOnly && self == [(SpringBoard *)[UIApplication sharedApplication] _accessibilityFrontMostApplication]
+        && LSEnabled())
         LSSaveSnapshot(self);
     %orig;
 }

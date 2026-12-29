@@ -20,6 +20,14 @@ static const CGFloat kQuitVelocity = 500; // or how fast it must be flicked
 
 NSInteger LSHomePageToDraw;
 
+BOOL LSEnabled(void) {
+    CFStringRef domain = CFSTR("com.vusys.linenswitcher");
+    CFPreferencesAppSynchronize(domain);
+    Boolean exists = false;
+    Boolean enabled = CFPreferencesGetAppBooleanValue(CFSTR("Enabled"), domain, &exists);
+    return !exists || enabled;
+}
+
 // The scroll view is one card wide, so that its offset counts cards. This finds the cards on either side of it.
 @interface LSContentView : UIView
 @property (nonatomic, weak) UIScrollView *scrollView;
@@ -224,6 +232,10 @@ NSInteger LSHomePageToDraw;
 
 // With an app in front, nobody can see SpringBoard pause to draw this.
 - (void)updateHomePictureIfHidden {
+    if (!LSEnabled()) {
+        _homePicture = nil;
+        return;
+    }
     if (!_window && [(SpringBoard *)[UIApplication sharedApplication] _accessibilityFrontMostApplication])
         [self updateHomePicture];
 }
@@ -292,8 +304,15 @@ NSInteger LSHomePageToDraw;
 
 #pragma mark - Layout
 
+// A square as long as the screen, so that it covers either orientation. It fades from top to bottom, so it can't be
+// tiled. SpringBoard has a separate one for 4-inch screens.
+static UIImage *linenForLength(CGFloat length) {
+    UIImage *tall = length > 480 ? [UIImage imageNamed:@"BulletinListLinen-568h"] : nil;
+    return tall ?: [UIImage imageNamed:@"BulletinListLinen"];
+}
+
 // Notification Center's linen, darker at the top and bottom. One opaque picture is cheaper to animate over than
-// a pattern with a gradient on top.
+// linen with a gradient on top.
 - (UIImage *)backgroundOfSize:(CGSize)size {
     static UIImage *background;
     if (background && CGSizeEqualToSize(background.size, size)) return background;
@@ -301,9 +320,14 @@ NSInteger LSHomePageToDraw;
     CGRect bounds = CGRectMake(0, 0, size.width, size.height);
     UIGraphicsBeginImageContextWithOptions(size, YES, 0);
     CGContextRef context = UIGraphicsGetCurrentContext();
-    UIImage *linen = [UIImage imageNamed:@"BulletinListLinen"];
-    [(linen ? [UIColor colorWithPatternImage:linen] : [UIColor underPageBackgroundColor]) setFill];
-    CGContextFillRect(context, bounds);
+    CGFloat length = MAX(size.width, size.height);
+    UIImage *linen = linenForLength(length);
+    if (linen) {
+        [linen drawInRect:CGRectMake(0, 0, length, length)];
+    } else {
+        [[UIColor underPageBackgroundColor] setFill];
+        CGContextFillRect(context, bounds);
+    }
 
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGFloat colors[] = {0, 0, 0, 0.6,  0, 0, 0, 0.1,  0, 0, 0, 0.1,  0, 0, 0, 0.6};

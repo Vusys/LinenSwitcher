@@ -11,6 +11,8 @@ card up to quit the app. Tap the linen or press Home to go back.
 It saves a picture of each app as you leave it, in `/var/mobile/Library/Caches/com.vusys.linenswitcher`, because iOS
 doesn't keep one for every app. Quitting an app from the switcher deletes its picture.
 
+To turn it off, use the switch in Settings > Linen Switcher.
+
 ## Install
 
 Download the `.deb` from [Releases](https://github.com/Vusys/LinenSwitcher/releases), copy it to the device, then run
@@ -36,8 +38,8 @@ the device can use them, including to unlock the screen.
 
 ## Status
 
-Developed on an emulated iPod touch 4G with iOS 6.1.6, and installed on an iPhone 4S with iOS 6.0. The private API it
-uses was checked against SpringBoard from 6.0 and 6.1.3. Swipe gestures have had little testing, and landscape hasn't
+Developed on an emulated iPod touch 4G with iOS 6.1.6, and installed on an iPhone 4S with iOS 6.0 and an
+iPhone 5 with iOS 6.1.4. The private API it uses was checked against SpringBoard from 6.0 and 6.1.3. Swipe gestures have had little testing, and landscape hasn't
 been tested with a real rotation.
 
 ## Licence
