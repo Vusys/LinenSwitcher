@@ -2,8 +2,16 @@
 #import <QuartzCore/QuartzCore.h>
 
 const CGFloat LSStatusBarHeight = 20;
-const CGFloat LSIconRowHeight = 84;
 static const CGFloat kShadowSize = 14;
+
+BOOL LSIsPad(void) {
+    return [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
+}
+
+// iPad icons are 72 points and iPhone ones 57, with the name underneath.
+CGFloat LSIconRowHeight(void) {
+    return LSIsPad() ? 98 : 84;
+}
 
 // Drawn once and stretched. A live layer shadow is blurred again on every frame of an animation.
 static UIImage *shadowImage(void) {
@@ -77,7 +85,7 @@ static UIImage *shadowImage(void) {
     iconView.frame = iconFrame;
     [self addSubview:iconView];
 
-    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(2, LSIconRowHeight - 18, frame.size.width - 4, 18)];
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(2, LSIconRowHeight() - 18, frame.size.width - 4, 18)];
     label.text = name;
     label.textAlignment = NSTextAlignmentCenter;
     label.font = [UIFont boldSystemFontOfSize:12];

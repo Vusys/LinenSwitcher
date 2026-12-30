@@ -6,9 +6,7 @@
 #import <dlfcn.h>
 #import <objc/runtime.h>
 
-static const CGFloat kCardScale = 0.56; // card width as a fraction of the screen's
 static const CGFloat kCardGap = 16;
-static const CGFloat kIconPitch = 110;  // icons are closer together than cards, so the row moves more slowly
 static const CGFloat kRowGap = 22;
 static const NSInteger kCardsEachSide = 2; // loaded either side of the current one
 static const NSInteger kIconsEachSide = 4;
@@ -17,6 +15,16 @@ static const NSTimeInterval kFadeDuration = 0.15;
 static const NSTimeInterval kLaunchTimeout = 3;
 static const CGFloat kQuitDistance = 0.4; // how much of its height a card must be dragged up to quit the app
 static const CGFloat kQuitVelocity = 500; // or how fast it must be flicked
+
+// Card width as a fraction of the screen's. An iPad has more room above and below.
+static CGFloat cardScale(void) {
+    return LSIsPad() ? 0.64 : 0.56;
+}
+
+// Icons are closer together than cards, so the row moves more slowly.
+static CGFloat iconPitch(void) {
+    return LSIsPad() ? 136 : 110;
+}
 
 NSInteger LSHomePageToDraw;
 
@@ -46,6 +54,17 @@ BOOL LSEnabled(void) {
 }
 @end
 
+// A scroll view doesn't take a touch back from a control by default. The icons get theirs at once, as they are outside
+// it, so dragging one would never scroll.
+@interface LSScrollView : UIScrollView
+@end
+
+@implementation LSScrollView
+- (BOOL)touchesShouldCancelInContentView:(UIView *)view {
+    return YES;
+}
+@end
+
 @interface LSSwitcher () <UIScrollViewDelegate, UIGestureRecognizerDelegate, UIActionSheetDelegate>
 @end
 
@@ -59,6 +78,7 @@ BOOL LSEnabled(void) {
     UIView *_liveView; // the front app as it was when the switcher opened
     UIImage *_homePicture; // kept between uses, as it is slow to make
     NSInteger _homePicturePage;
+    UIInterfaceOrientation _homePictureOrientation;
     UIPanGestureRecognizer *_swipe;
     LSCardView *_swipedCard;
     SBApplication *_appToQuit; // the app in front, which has to leave the screen first
@@ -129,7 +149,9 @@ BOOL LSEnabled(void) {
         _liveView = [objc_getClass("SBUIController") _zoomViewWithIOSurfaceSnapshotOfApp:_frontApp includeStatusBar:NO
                                                                            includeBanner:NO];
     }
-    if (!_frontApp || !_homePicture || _homePicturePage != [self homePage]) [self updateHomePicture];
+    if (!_frontApp || !_homePicture || _homePicturePage != [self homePage]
+        || _homePictureOrientation != [self homeOrientation])
+        [self updateHomePicture];
 
     // Above the status bar, whose colour is the front app's. The switcher has its own.
     _window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
@@ -216,14 +238,23 @@ BOOL LSEnabled(void) {
     return MAX(0, [(SBIconController *)[objc_getClass("SBIconController") sharedInstance] currentIconListIndex]);
 }
 
+// Only an iPad's Home screen turns.
+- (UIInterfaceOrientation)homeOrientation {
+    return LSIsPad() ? [(SpringBoard *)[UIApplication sharedApplication] activeInterfaceOrientation]
+                     : UIInterfaceOrientationPortrait;
+}
+
 - (void)updateHomePicture {
     CGRect bounds = [UIScreen mainScreen].bounds;
+    _homePictureOrientation = [self homeOrientation];
+    if (UIInterfaceOrientationIsLandscape(_homePictureOrientation))
+        bounds = CGRectMake(0, 0, bounds.size.height, bounds.size.width);
     _homePicturePage = [self homePage];
     LSHomePageToDraw = _homePicturePage;
     UIImage *icons = [[objc_getClass("SBIconController") sharedInstance]
-        homeScreenSnapshotInOrientation:UIInterfaceOrientationPortrait];
+        homeScreenSnapshotInOrientation:_homePictureOrientation];
     LSHomePageToDraw = 0;
-    UIView *wallpaper = [[objc_getClass("SBWallpaperView") alloc] initWithOrientation:UIInterfaceOrientationPortrait variant:1];
+    UIView *wallpaper = [[objc_getClass("SBWallpaperView") alloc] initWithOrientation:_homePictureOrientation variant:1];
     wallpaper.frame = bounds;
 
     UIGraphicsBeginImageContextWithOptions(bounds.size, YES, 0);
@@ -308,12 +339,14 @@ BOOL LSEnabled(void) {
 }
 
 - (void)orientationChanged {
-    if (_window && !_closing) [self buildContentAtPage:_page];
+    if (!_window || _closing) return;
+    if (_homePictureOrientation != [self homeOrientation]) [self updateHomePicture];
+    [self buildContentAtPage:_page];
 }
 
 #pragma mark - Layout
 
-// A square as long as the screen, so that it covers either orientation. It fades from top to bottom, so it can't be
+// As long as the screen, so that it covers either orientation. It fades from top to bottom, so it can't be
 // tiled. SpringBoard has a separate one for 4-inch screens.
 static UIImage *linenForLength(CGFloat length) {
     UIImage *tall = length > 480 ? [UIImage imageNamed:@"BulletinListLinen-568h"] : nil;
@@ -332,7 +365,17 @@ static UIImage *linenForLength(CGFloat length) {
     CGFloat length = MAX(size.width, size.height);
     UIImage *linen = linenForLength(length);
     if (linen) {
-        [linen drawInRect:CGRectMake(0, 0, length, length)];
+        // Square on iPhone. The iPad's is narrower, and its sides don't match, so flip every other copy to hide the joins.
+        CGFloat width = length * linen.size.width / linen.size.height;
+        for (NSInteger i = 0; i * width < size.width; i++) {
+            CGContextSaveGState(context);
+            if (i % 2) {
+                CGContextTranslateCTM(context, (2 * i + 1) * width, 0);
+                CGContextScaleCTM(context, -1, 1);
+            }
+            [linen drawInRect:CGRectMake(i * width, 0, width, length)];
+            CGContextRestoreGState(context);
+        }
     } else {
         [[UIColor underPageBackgroundColor] setFill];
         CGContextFillRect(context, bounds);
@@ -384,17 +427,17 @@ static UIImage *linenForLength(CGFloat length) {
     [_content addGestureRecognizer:tap];
 
     CGFloat areaHeight = _size.height - LSStatusBarHeight;
-    CGFloat cardWidth = roundf(_size.width * kCardScale);
+    CGFloat cardWidth = roundf(_size.width * cardScale());
     CGFloat cardHeight = cardWidth * areaHeight / _size.width;
     CGFloat pageWidth = cardWidth + kCardGap;
-    CGFloat top = LSStatusBarHeight + roundf((areaHeight - cardHeight - kRowGap - LSIconRowHeight) / 2);
+    CGFloat top = LSStatusBarHeight + roundf((areaHeight - cardHeight - kRowGap - LSIconRowHeight()) / 2);
     CGFloat iconTop = roundf(top + cardHeight + kRowGap);
 
-    _iconRow = [[UIView alloc] initWithFrame:CGRectMake(roundf((_size.width - kIconPitch) / 2), iconTop,
-                                                        kIconPitch * _apps.count, LSIconRowHeight)];
+    _iconRow = [[UIView alloc] initWithFrame:CGRectMake(roundf((_size.width - iconPitch()) / 2), iconTop,
+                                                        iconPitch() * _apps.count, LSIconRowHeight())];
     [_content addSubview:_iconRow];
 
-    _scroller = [[UIScrollView alloc] initWithFrame:CGRectMake((_size.width - pageWidth) / 2, top, pageWidth, cardHeight)];
+    _scroller = [[LSScrollView alloc] initWithFrame:CGRectMake((_size.width - pageWidth) / 2, top, pageWidth, cardHeight)];
     _scroller.contentSize = CGSizeMake(pageWidth * _apps.count, cardHeight);
     _scroller.decelerationRate = UIScrollViewDecelerationRateFast;
     _scroller.clipsToBounds = NO;
@@ -484,7 +527,7 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
 }
 
 - (CGRect)iconFrameForPage:(NSInteger)page {
-    return CGRectMake(page * kIconPitch, 0, kIconPitch, LSIconRowHeight);
+    return CGRectMake(page * iconPitch(), 0, iconPitch(), LSIconRowHeight());
 }
 
 - (void)loadPage:(NSInteger)page card:(BOOL)wantsCard {
@@ -533,7 +576,7 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
 
 - (void)moveIconRow {
     CGFloat progress = _scroller.contentOffset.x / _scroller.bounds.size.width;
-    _iconRow.transform = CGAffineTransformMakeTranslation(-progress * kIconPitch, 0);
+    _iconRow.transform = CGAffineTransformMakeTranslation(-progress * iconPitch(), 0);
 }
 
 - (NSInteger)pageAtOffset:(CGFloat)x {

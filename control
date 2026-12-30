@@ -1,7 +1,7 @@
 Package: com.vusys.linenswitcher
 Name: Linen Switcher
 Depends: mobilesubstrate, preferenceloader, firmware (>= 6.0), firmware (<< 7.0)
-Version: 0.7
+Version: 0.8
 Architecture: iphoneos-arm
 Description: A full-screen, card-based app switcher in the iOS 6 style.
 Maintainer: Vusys

@@ -29,23 +29,29 @@ void LSSaveSnapshot(SBApplication *app) {
                                                                           includeBanner:NO];
     // Its first layer holds the picture, and the others round the corners.
     CGImageRef image = NULL;
+    CGAffineTransform transform = CGAffineTransformIdentity;
     for (CALayer *layer in view.layer.sublayers) {
         CFTypeRef contents = (__bridge CFTypeRef)layer.contents;
         if (!contents) continue;
         image = CFGetTypeID(contents) == CGImageGetTypeID() ? CGImageRetain((CGImageRef)contents)
                                                             : UICreateCGImageFromIOSurface(contents);
+        transform = layer.affineTransform;
         break;
     }
     if (!image) return;
 
-    // It is as laid out on the portrait screen, so turn a landscape app upright.
-    UIImageOrientation turn = UIImageOrientationUp;
+    // Quarter turns clockwise. Its layer turns it to fit the portrait screen, as an iPad's is stored sideways. Then a
+    // landscape app has to be turned upright.
+    NSInteger turns = lroundf(atan2f(transform.b, transform.a) / M_PI_2);
     switch ([(SpringBoard *)[UIApplication sharedApplication] activeInterfaceOrientation]) {
-        case UIInterfaceOrientationLandscapeLeft:      turn = UIImageOrientationRight; break;
-        case UIInterfaceOrientationLandscapeRight:     turn = UIImageOrientationLeft; break;
-        case UIInterfaceOrientationPortraitUpsideDown: turn = UIImageOrientationDown; break;
+        case UIInterfaceOrientationLandscapeLeft:      turns += 1; break;
+        case UIInterfaceOrientationLandscapeRight:     turns += 3; break;
+        case UIInterfaceOrientationPortraitUpsideDown: turns += 2; break;
         default: break;
     }
+    static const UIImageOrientation orientations[] = {
+        UIImageOrientationUp, UIImageOrientationRight, UIImageOrientationDown, UIImageOrientationLeft};
+    UIImageOrientation turn = orientations[(turns + 4) % 4];
     NSString *path = ownSnapshot(app);
     dispatch_async(snapshotQueue(), ^{
         @autoreleasepool {

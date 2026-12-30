@@ -39,9 +39,9 @@ the device can use them, including to unlock the screen.
 
 ## Status
 
-Developed on an emulated iPod touch 4G with iOS 6.1.6, and installed on an iPhone 4S with iOS 6.0 and an iPhone 5 with
-iOS 6.1.4. The private API it uses was checked against SpringBoard from 6.0 and 6.1.3. Landscape has only been
-tested on the emulated iPod.
+Developed on an emulated iPod touch 4G with iOS 6.1.6, and installed on an iPhone 4S with iOS 6.0, an iPhone 5 with
+iOS 6.1.4 and an iPad 4 with iOS 6.1.3. The private API it uses was checked against SpringBoard from 6.0 and 6.1.3.
+Landscape has only been tested on the emulated iPod.
 
 ## Licence
 
