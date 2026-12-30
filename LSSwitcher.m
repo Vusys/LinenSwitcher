@@ -46,7 +46,7 @@ BOOL LSEnabled(void) {
 }
 @end
 
-@interface LSSwitcher () <UIScrollViewDelegate, UIGestureRecognizerDelegate>
+@interface LSSwitcher () <UIScrollViewDelegate, UIGestureRecognizerDelegate, UIActionSheetDelegate>
 @end
 
 @implementation LSSwitcher {
@@ -62,6 +62,8 @@ BOOL LSEnabled(void) {
     UIPanGestureRecognizer *_swipe;
     LSCardView *_swipedCard;
     SBApplication *_appToQuit; // the app in front, which has to leave the screen first
+    UIActionSheet *_quitAllSheet;
+    NSArray *_appsToQuit; // all of them, once the switcher has gone
     CGSize _size;      // the screen, the way the front app faces
     CGFloat _angle;
     NSInteger _page;
@@ -111,9 +113,9 @@ BOOL LSEnabled(void) {
     return app == [NSNull null] ? nil : app;
 }
 
-// Where the user came from.
+// Where the user came from, unless that is about to quit.
 - (NSInteger)frontPage {
-    return _frontApp ? [_apps indexOfObject:_frontApp] : 0;
+    return _frontApp && !_appsToQuit ? [_apps indexOfObject:_frontApp] : 0;
 }
 
 #pragma mark - Showing and closing
@@ -173,6 +175,7 @@ BOOL LSEnabled(void) {
     SBApplication *app = [self appAtPage:page];
     SBIcon *icon = [self iconForApp:app];
 
+    [self dismissQuitAllSheet];
     _closing = YES;
     _window.userInteractionEnabled = NO;
     [_scroller setContentOffset:_scroller.contentOffset animated:NO];
@@ -260,6 +263,7 @@ BOOL LSEnabled(void) {
 
 - (void)fadeOut {
     if (!_window || _closing) return;
+    [self dismissQuitAllSheet];
     _closing = YES;
     _window.userInteractionEnabled = NO;
     [self fadeAndRemove];
@@ -278,6 +282,7 @@ BOOL LSEnabled(void) {
 }
 
 - (void)removeNow {
+    [self dismissQuitAllSheet];
     _window.hidden = YES;
     _scroller.delegate = nil;
     _window = nil;
@@ -296,6 +301,10 @@ BOOL LSEnabled(void) {
     _closing = NO;
     _waitingForZoom = NO;
     _waitingForApp = NO;
+
+    NSArray *apps = _appsToQuit;
+    _appsToQuit = nil;
+    for (SBApplication *app in apps) [self quitApp:app];
 }
 
 - (void)orientationChanged {
@@ -343,6 +352,7 @@ static UIImage *linenForLength(CGFloat length) {
 }
 
 - (void)buildContentAtPage:(NSInteger)page {
+    [self dismissQuitAllSheet];
     _scroller.delegate = nil;
     [_content removeFromSuperview];
 
@@ -571,12 +581,13 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
 
 #pragma mark - Quitting apps
 
-// Follows the card up. Other directions, and the Home screen's card, give a little and spring back.
+// Follows the card up. Other directions, and the Home screen's card if there are no apps, give a little and spring back.
 - (void)cardSwiped:(UIPanGestureRecognizer *)swipe {
     LSCardView *card = _swipedCard;
     if (!card) return;
     CGFloat distance = [swipe translationInView:_content].y;
-    BOOL canQuit = [self appAtPage:card.tag] != nil;
+    BOOL isHome = ![self appAtPage:card.tag];
+    BOOL canQuit = !isHome || _apps.count > 1;
 
     if (swipe.state == UIGestureRecognizerStateBegan || swipe.state == UIGestureRecognizerStateChanged) {
         card.transform = CGAffineTransformMakeTranslation(0, distance < 0 && canQuit ? distance : distance / 5);
@@ -585,10 +596,13 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
     _swipedCard = nil;
     CGFloat velocity = [swipe velocityInView:_content].y;
     BOOL farEnough = distance < -kQuitDistance * card.bounds.size.height && velocity < kQuitVelocity;
-    if (swipe.state == UIGestureRecognizerStateEnded && canQuit && distance < 0 && (farEnough || velocity < -kQuitVelocity)) {
+    BOOL quits = swipe.state == UIGestureRecognizerStateEnded && canQuit && distance < 0
+        && (farEnough || velocity < -kQuitVelocity);
+    if (quits && !isHome) {
         [self quitPage:card.tag];
         return;
     }
+    if (quits) [self askToQuitAll];
     [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
         card.transform = CGAffineTransformIdentity;
     } completion:NULL];
@@ -613,6 +627,49 @@ static void removeFarViews(NSMutableDictionary *views, NSInteger page, NSInteger
             return;
         }
         [self removePage:page completion:^{ [self quitApp:app]; }];
+    }];
+}
+
+// The Home screen's card stands for everything.
+- (void)askToQuitAll {
+    if (!_window || _closing || _quitAllSheet || _apps.count < 2) return;
+    _quitAllSheet = [[UIActionSheet alloc] initWithTitle:nil delegate:self cancelButtonTitle:@"Cancel"
+                                  destructiveButtonTitle:@"Close All Apps" otherButtonTitles:nil];
+    _quitAllSheet.actionSheetStyle = UIActionSheetStyleBlackTranslucent;
+    [_quitAllSheet showInView:_content];
+}
+
+// Without an answer, because the switcher is going away or turning round.
+- (void)dismissQuitAllSheet {
+    UIActionSheet *sheet = _quitAllSheet;
+    _quitAllSheet = nil;
+    sheet.delegate = nil;
+    [sheet dismissWithClickedButtonIndex:sheet.cancelButtonIndex animated:NO];
+}
+
+- (void)actionSheet:(UIActionSheet *)sheet clickedButtonAtIndex:(NSInteger)button {
+    if (sheet != _quitAllSheet) return;
+    _quitAllSheet = nil;
+    if (button == sheet.destructiveButtonIndex) [self quitAll];
+}
+
+// The cards leave together, then the switcher closes to the Home screen. -removeNow quits the apps, as that takes a
+// moment and the front app has to leave the screen first.
+- (void)quitAll {
+    if (!_window || _closing || _apps.count < 2) return;
+    _appsToQuit = [_apps subarrayWithRange:NSMakeRange(1, _apps.count - 1)];
+
+    UIView *content = _content;
+    content.userInteractionEnabled = NO;
+    [_scroller setContentOffset:_scroller.contentOffset animated:NO];
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        for (NSNumber *key in _cards) {
+            if ([self appAtPage:[key integerValue]])
+                [(LSCardView *)_cards[key] setTransform:CGAffineTransformMakeTranslation(0, -CGRectGetMaxY(_scroller.frame) - 20)];
+        }
+        [self setIconRowHidden:YES];
+    } completion:^(BOOL finished) {
+        if (content == _content) [self openPage:0];
     }];
 }
 

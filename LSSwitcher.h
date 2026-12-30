@@ -23,4 +23,7 @@ BOOL LSEnabled(void);
 - (void)openPage:(NSInteger)page;
 - (void)scrollToPage:(NSInteger)page;
 - (void)quitPage:(NSInteger)page;
+// Asks first.
+- (void)askToQuitAll;
+- (void)quitAll;
 @end

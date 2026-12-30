@@ -6,7 +6,8 @@ A full-screen app switcher for jailbroken iOS 6. It works like the iOS 7 switche
 Notification Center's linen, with a row of icons underneath.
 
 Double-press Home to open it. Tap a card or icon to switch to that app, or the first card for the Home screen. Swipe a
-card up to quit the app. Tap the linen or press Home to go back.
+card up to quit the app, or the Home screen's card to close every app, which asks first. Tap the linen or press Home to
+go back.
 
 It saves a picture of each app as you leave it, in `/var/mobile/Library/Caches/com.vusys.linenswitcher`, because iOS
 doesn't keep one for every app. Quitting an app from the switcher deletes its picture.
@@ -38,9 +39,9 @@ the device can use them, including to unlock the screen.
 
 ## Status
 
-Developed on an emulated iPod touch 4G with iOS 6.1.6, and installed on an iPhone 4S with iOS 6.0 and an
-iPhone 5 with iOS 6.1.4. The private API it uses was checked against SpringBoard from 6.0 and 6.1.3. Swipe gestures have had little testing, and landscape hasn't
-been tested with a real rotation.
+Developed on an emulated iPod touch 4G with iOS 6.1.6, and installed on an iPhone 4S with iOS 6.0 and an iPhone 5 with
+iOS 6.1.4. The private API it uses was checked against SpringBoard from 6.0 and 6.1.3. Landscape has only been
+tested on the emulated iPod.
 
 ## Licence
 

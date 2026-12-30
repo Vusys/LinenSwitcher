@@ -145,6 +145,8 @@
     if ([words[0] isEqual:@"home"]) [controller clickedMenuButton];
     if ([words[0] isEqual:@"open"]) [[LSSwitcher sharedSwitcher] openPage:number];
     if ([words[0] isEqual:@"quit"]) [[LSSwitcher sharedSwitcher] quitPage:number];
+    if ([words[0] isEqual:@"ask"]) [[LSSwitcher sharedSwitcher] askToQuitAll];
+    if ([words[0] isEqual:@"quitall"]) [[LSSwitcher sharedSwitcher] quitAll];
     if ([words[0] isEqual:@"scroll"]) [[LSSwitcher sharedSwitcher] scrollToPage:number];
 }
 @end
